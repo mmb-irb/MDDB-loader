@@ -171,7 +171,7 @@ class Database4Loader extends Database {
     }
 
     // Add a new reference in the references collection in case it does not exist yet
-    loadReferenceIfProper = async (referenceType, referenceData, conserve, overwrite) => {
+    loadReferenceIfProper = async (referenceType, referenceData, conserve, overwrite, force = false) => {
         // Set a handler for the new reference
         const newReference = new Reference(referenceType, referenceData, this);
         // Check if the reference is already in the database
@@ -179,7 +179,8 @@ class Database4Loader extends Database {
         // If so we must compare previous and new reference data
         if (previousReference) {
             // If there are no changes or the new reference is older then there is nothing to upload
-            if (newReference.version <= previousReference.version)
+            // Unless the user has forced the load
+            if (!force && newReference.version <= previousReference.version)
                 return console.log(chalk.grey(`  The ${previousReference.label} is already in the database and updated`));
             // Otherwise we must delete the old refernce, to purge any possible associated files
             // Then update the reference itself

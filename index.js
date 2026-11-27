@@ -62,6 +62,14 @@ yargs
                 type: 'boolean',
                 default: false,
             })
+            // --force-references
+            .option('fr', {
+                alias: 'force-references',
+                description: 'Load references even if their version is equal or lower than the one in the database. ' +
+                    'The reference in the database is replaced',
+                type: 'boolean',
+                default: false,
+            })
             // --md-directories
             .option('mdirs', {
                 alias: 'md-directories',

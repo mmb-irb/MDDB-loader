@@ -75,6 +75,7 @@ const load = async (
     exclude,
     conserve,
     overwrite,
+    forceReferences,
     skipTrajectories,
     skipFiles,
     skipAnalyses,
@@ -161,7 +162,7 @@ const load = async (
       // Iterate over the different references among the input data
       for await (const referenceData of referenceInputData) {
         // Load the reference data itself
-        await database.loadReferenceIfProper(referenceType, referenceData, conserve, overwrite);
+        await database.loadReferenceIfProper(referenceType, referenceData, conserve, overwrite, forceReferences);
       }
     }
   }
