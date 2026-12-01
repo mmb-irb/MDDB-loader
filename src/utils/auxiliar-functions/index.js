@@ -26,14 +26,46 @@ const mongoidFormat = new RegExp('^[0-9a-f]{24}$');
 // Set problematic signs for directory/folder names
 FORBIDEN_DIRECTORY_CHARACTERS = [new RegExp('^./'), '.', ',', ';', ':', 'º'];
 
+// Seconds to wait for the user to answer a question before failing
+// Containers run without a terminal (e.g. 'podman run -d') would otherwise wait forever for an answer nobody can give
+// Set the PROMPT_TIMEOUT environmental variable to change it. Set it to 0 to wait forever
+const DEFAULT_PROMPT_TIMEOUT = 600;
+const getPromptTimeout = () => {
+    const raw = process.env.PROMPT_TIMEOUT;
+    if (raw === undefined || raw === '') return DEFAULT_PROMPT_TIMEOUT;
+    const seconds = Number(raw);
+    if (!Number.isFinite(seconds) || seconds < 0)
+        throw new Error(`PROMPT_TIMEOUT must be a number of seconds >= 0, but it is '${raw}'`);
+    return seconds;
+};
+// Once a question timed out, nobody is answering, so the next questions fail right away
+let promptTimedOut = false;
+
 // Throw a question for the user trough the console
 // Await for the user to confirm
+// If the user does not answer in time, throw an error. Nothing is confirmed, so no data is deleted or overwritten
 const userConfirm = async question => {
-    const response = await prompts({
+    if (promptTimedOut) throw new Error(`Not asking again, a previous question timed out:\n${question}`);
+    const timeout = getPromptTimeout();
+    let timer;
+    const promptPromise = prompts({
         type: 'text',
         name: 'confirm',
         message: question,
     });
+    const racers = [promptPromise];
+    if (timeout > 0) racers.push(new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+            promptTimedOut = true;
+            reject(new Error(`Nobody answered in ${timeout} seconds (PROMPT_TIMEOUT), giving up on:\n${question}`));
+        }, timeout * 1000);
+    }));
+    let response;
+    try {
+        response = await Promise.race(racers);
+    } finally {
+        clearTimeout(timer);
+    }
     // Note that the response is always a string so there is so '0' is also true
     if (response.confirm) return response.confirm;
     return null;

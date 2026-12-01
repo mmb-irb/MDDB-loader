@@ -24,6 +24,12 @@ The DB user needs to have writing rights
 | DB_AUTHSOURCE    | string  | authentication db                   |
 | ACCESSION_PREFIX | string  | prefix for the accession (ex: MCNS) |
 
+### Questions and timeout
+
+The loader asks the user to confirm some actions (e.g. overwrite data, or what to do after a failed load).
+If nobody answers within `PROMPT_TIMEOUT` seconds (default `600`, `0` waits forever) the loader fails with an error and exits with code 1.
+Nothing is confirmed, so no data is deleted or overwritten. This avoids containers started without a terminal waiting forever.
+
 ## Development
 
 ### Make a new version
