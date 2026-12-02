@@ -1,5 +1,6 @@
 // Files system
 const fs = require('fs');
+const path = require('path');
 // This utility displays in console a dynamic loading status
 const logger = require('../../utils/logger');
 // Load auxiliar functions
@@ -9,10 +10,12 @@ const Version = require('../../utils/version');
 
 // Set the reference class
 class Reference {
-    constructor (type, data, database) {
+    // Paths of associated files ('file:' values) are relative to the directory, if passed
+    constructor (type, data, database, directory = '') {
         // Store the current reference data
         this.type = type;
         this.data = data;
+        this.directory = directory;
         // Store the database handler
         this.database = database;
         // Get some additional values from the database
@@ -75,7 +78,8 @@ class Reference {
     loadReference = async () => {
         // Check if the reference has any files to be uploaded with it
         // To do so, check its shallowest values and look for the 'file:' header
-        for await (const [field, filePath] of this.iterateAssociatedFiles()) {
+        for await (const [field, relativeFilePath] of this.iterateAssociatedFiles()) {
+            const filePath = path.join(this.directory, relativeFilePath);
             // Make sure the file exists
             if (!fs.existsSync(filePath))
                 throw new Error(`The ${this.label} has a missing associated file ` +
@@ -86,7 +90,7 @@ class Reference {
             const fileMetadata = { reftype: this.type, refid: this.id, field: field };
             await this.database.loadFile(filePath, fileName, fileMetadata);
             // If the load was sucessful then make sure to leave only the filename in the reference data
-            if (filePath !== fileName) this.data[field] = `file:${fileName}`;
+            if (relativeFilePath !== fileName) this.data[field] = `file:${fileName}`;
         }
         // Otherwise load the new reference data as it is
         logger.startLog(`💽 Loading ${this.label}`);

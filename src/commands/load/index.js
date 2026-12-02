@@ -162,7 +162,9 @@ const load = async (
       // Iterate over the different references among the input data
       for await (const referenceData of referenceInputData) {
         // Load the reference data itself
-        await database.loadReferenceIfProper(referenceType, referenceData, conserve, overwrite, forceReferences);
+        // Files of the reference are next to the references file
+        await database.loadReferenceIfProper(referenceType, referenceData, conserve, overwrite, forceReferences,
+          projectDirectory);
       }
     }
   }

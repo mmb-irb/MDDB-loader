@@ -113,7 +113,7 @@ module.exports = {
     // Set analysis-associated files
     ANALYSIS_ASSOCIATED_FILES: {
         pca: [ /^pca_trajectory_[0-9]*.bin$/i ],
-        clusters: [ /^clusters_[0-9]*_screenshot_[0-9]*.jpg$/i ],
+        clusters: [ /^clusters_[0-9]*_screenshot_[0-9]*.(jpg|webp)$/i ],
         pockets: [ /^pocket_[0-9]*.pdb$/i ]
     },
     // Directories left by the workflow while a task is still running or after it was interrupted

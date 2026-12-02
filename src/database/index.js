@@ -171,9 +171,10 @@ class Database4Loader extends Database {
     }
 
     // Add a new reference in the references collection in case it does not exist yet
-    loadReferenceIfProper = async (referenceType, referenceData, conserve, overwrite, force = false) => {
+    // Paths of the reference files ('file:' values) are relative to the directory, if passed
+    loadReferenceIfProper = async (referenceType, referenceData, conserve, overwrite, force = false, directory = '') => {
         // Set a handler for the new reference
-        const newReference = new Reference(referenceType, referenceData, this);
+        const newReference = new Reference(referenceType, referenceData, this, directory);
         // Check if the reference is already in the database
         const previousReference = await this.syncReference(referenceType, newReference.id);
         // If so we must compare previous and new reference data

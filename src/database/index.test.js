@@ -1,6 +1,9 @@
 // Tests for the loader database handler factory
 // getDatabase() connects to mongo (a fake Mongo Memory Server in 'test' context) and
 // returns a Database4Loader instance ready to operate on the database
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { Database } = require('mddb-database');
 const getDatabase = require('./index');
 
@@ -68,6 +71,27 @@ describe('database getDatabase', () => {
 
     it('returns null when syncing a non-existing project', async () => {
         expect(await database.syncProject('NONEXISTENT')).toBeNull();
+    });
+
+    it('uploads reference files found next to the references file', async () => {
+        // The image path is relative to the references directory, not to where the loader runs
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reference-files-'));
+        fs.mkdirSync(path.join(directory, 'reference_images'));
+        fs.writeFileSync(path.join(directory, 'reference_images', 'pdb_1ABC.png'), 'image');
+        const reference = { id: '1ABC', image: 'file:reference_images/pdb_1ABC.png', version: '0.0.1' };
+        const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+        try {
+            await database.loadReferenceIfProper('pdbs', reference, false, false, false, directory);
+        } finally {
+            logSpy.mockRestore();
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+        // Only the file name is kept in the reference
+        const loaded = await database.findReference('pdbs', '1ABC');
+        expect(loaded.image).toBe('file:pdb_1ABC.png');
+        const files = await database.db.collection('fs.files').find({ 'metadata.refid': '1ABC' }).toArray();
+        expect(files.map(file => [file.filename, file.metadata.reftype, file.metadata.field]))
+            .toEqual([['pdb_1ABC.png', 'pdbs', 'image']]);
     });
 
     it('returns a project handler when syncing an existing project', async () => {
