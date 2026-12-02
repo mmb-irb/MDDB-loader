@@ -148,3 +148,46 @@ describe('load command frames check for new MDs', () => {
         await expect(load(args(), makeDatabase(project))).rejects.toThrow('passed the check');
     });
 });
+
+describe('load command order in MD directories', () => {
+    let projectDir;
+
+    afterEach(() => {
+        fs.rmSync(projectDir, { recursive: true, force: true });
+    });
+
+    it('loads analyses before files, so overwriting an analysis does not delete the new files', async () => {
+        projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'load-order-test-'));
+        const mdDir = path.join(projectDir, 'replica_1');
+        fs.mkdirSync(mdDir);
+        fs.writeFileSync(path.join(mdDir, 'metadata.json'), JSON.stringify({ name: 'replica 1' }));
+        fs.writeFileSync(path.join(mdDir, 'mda.clusters.json'), JSON.stringify({ clusters: 1 }));
+        fs.writeFileSync(path.join(mdDir, 'mdf.clusters_00_screenshot_00.webp'), 'image');
+        // Every call to the project is recorded and resolves as if the user agreed
+        // It must not have a 'then' or awaiting it would never end
+        const calls = [];
+        const project = new Proxy({
+            data: { accession: 'TEST', mds: [{ name: 'replica 1' }] },
+            findMDIndexByName: () => 0,
+            checkAnalysisSize: () => undefined,
+            findFile: () => undefined,
+        }, {
+            get: (target, key) => key in target || key === 'then' ? target[key] : async (...args) => {
+                calls.push([key, args[0]]);
+                return true;
+            },
+        });
+        const database = {
+            setup: jest.fn().mockResolvedValue(undefined),
+            syncProject: jest.fn().mockResolvedValue(project),
+            REFERENCES: {},
+        };
+        await load({ pdir: projectDir, mdirs: ['replica_1'], accession: 'TEST', skipTrajectories: true,
+            skipCounters: true, overwrite: true }, database);
+        const analysisLoad = calls.findIndex(([key, name]) => key === 'loadAnalysis' && name.name === 'clusters');
+        const fileLoad = calls.findIndex(([key, name]) => key === 'loadFile' && name === 'clusters_00_screenshot_00.webp');
+        expect(analysisLoad).not.toBe(-1);
+        expect(fileLoad).not.toBe(-1);
+        expect(analysisLoad).toBeLessThan(fileLoad);
+    });
+});

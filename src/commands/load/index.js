@@ -478,6 +478,39 @@ const load = async (
     // Check if the load has been aborted at this point
     await checkAbort();
 
+    // ---- Analyses ----
+
+    // Analyses go before files since overwriting an analysis deletes its files (e.g. cluster screenshots)
+    if (!skipAnalyses) {
+      // Iterate over the different analysis files
+      let nanalysis = 0;
+      for await (const file of directoryFiles.analysisFiles) {
+        nanalysis += 1;
+        // Check if the load has been aborted before each analysis load
+        await checkAbort();
+        // Get the standard name of the analysis
+        const name = nameAnalysis(file);
+        if (!name) continue;
+        // Read the analysis data
+        const filepath = mdir + '/' + file;
+        const content = await loadJSON(filepath);
+        // If mining was unsuccessful return undefined value
+        if (!content) throw new Error(`There is something wrong with the ${name} analysis file`);
+        const analysis = { name: name, value: content };
+        // Make sure the analysis fits in the database before deleting any previous analysis
+        project.checkAnalysisSize(analysis, mdIndex, filepath);
+        // Handle any conflicts and ask the user if necessary
+        // Delete previous analyses in case we want to overwrite data
+        const confirm = await project.forestallAnalysisLoad(name, mdIndex, conserve, overwrite);
+        if (!confirm) continue;
+        // Upload new data to the database
+        await project.loadAnalysis(analysis, mdIndex);
+      }
+    }
+
+    // Check if the load has been aborted at this point
+    await checkAbort();
+
     // ---- Trajectories ----
 
     // Load trajectories into the database
@@ -548,38 +581,6 @@ const load = async (
         const filepath = mdir + '/' + file;
         // Load the actual file
         await project.loadFile(databaseFilename, mdIndex, filepath, checkAbort);
-      }
-    }
-
-    // Check if the load has been aborted at this point
-    await checkAbort();
-
-    // ---- Analyses ----
-
-    if (!skipAnalyses) {
-      // Iterate over the different analysis files
-      let nanalysis = 0;
-      for await (const file of directoryFiles.analysisFiles) {
-        nanalysis += 1;
-        // Check if the load has been aborted before each analysis load
-        await checkAbort();
-        // Get the standard name of the analysis
-        const name = nameAnalysis(file);
-        if (!name) continue;
-        // Read the analysis data
-        const filepath = mdir + '/' + file;
-        const content = await loadJSON(filepath);
-        // If mining was unsuccessful return undefined value
-        if (!content) throw new Error(`There is something wrong with the ${name} analysis file`);
-        const analysis = { name: name, value: content };
-        // Make sure the analysis fits in the database before deleting any previous analysis
-        project.checkAnalysisSize(analysis, mdIndex, filepath);
-        // Handle any conflicts and ask the user if necessary
-        // Delete previous analyses in case we want to overwrite data
-        const confirm = await project.forestallAnalysisLoad(name, mdIndex, conserve, overwrite);
-        if (!confirm) continue;
-        // Upload new data to the database
-        await project.loadAnalysis(analysis, mdIndex);
       }
     }
 
