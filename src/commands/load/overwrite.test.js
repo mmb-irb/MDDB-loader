@@ -111,6 +111,10 @@ describe('load command on an already loaded project', () => {
 
     const PARSED_FILES = ['trajectory.bin', 'pca_trajectory_01.bin', 'pca_trajectory_02.bin'];
 
+    // Get the questions about overwriting data which include the given text
+    const getQuestions = text => userConfirmDataLoad.mock.calls.map(([question]) => question)
+        .filter(question => question.includes(text));
+
     it('loads everything the first time', async () => {
         await runLoad({});
         const state = await getMdState();
@@ -249,8 +253,37 @@ describe('load command on an already loaded project', () => {
         const after = await getMdState();
         expect(after.files).toEqual(before.files);
         expect(after.analyses.pca).not.toBe(before.analyses.pca);
-        const question = userConfirmDataLoad.mock.calls.map(([question]) => question)
-            .find(question => question.includes('analysis named "pca"'));
-        expect(question).toContain('Files of the "pca" analysis are kept');
+        const [question] = getQuestions('analysis named "pca"');
+        expect(question).toContain('The 2 "pca" files are kept');
+        // There is no other pca analysis
+        expect(question).not.toContain('other "pca" analysis');
+    });
+
+    it('says the answer is used for any other clusters analysis, and mentions no files when there are none', async () => {
+        fs.writeFileSync(path.join(mdDir, 'mda.clusters_01.json'), JSON.stringify({ clusters: [1] }));
+        fs.writeFileSync(path.join(mdDir, 'mda.clusters_02.json'), JSON.stringify({ clusters: [2] }));
+        await runLoad({});
+        userConfirmDataLoad.mockResolvedValue(true);
+        await runLoad({ overwrite: false, include: ['replica_1/mda.clusters_01.json'] });
+        const [question] = getQuestions('analysis named "clusters-01"');
+        // Only clusters-01 is in this load: the question must not say there are other analyses in it
+        expect(question).toContain('The answer is also used for any other "clusters" analysis in this load');
+        // Nothing else is kept since the group has no files
+        expect(question).not.toContain('kept');
+    });
+
+    it('asks about every file of no analysis on its own', async () => {
+        await runLoad({});
+        const before = await getMdState();
+        // Conserve the structure only
+        userConfirmDataLoad.mockImplementation(async question => !question.includes('"structure.pdb"'));
+        await runLoad({ overwrite: false, skipAnalyses: true });
+        const after = await getMdState();
+        expect(getQuestions('"trajectory.bin"')).toHaveLength(1);
+        expect(getQuestions('"structure.pdb"')).toHaveLength(1);
+        expect(getQuestions('"trajectory.xtc"')).toHaveLength(1);
+        expect(after.files['structure.pdb']).toBe(before.files['structure.pdb']);
+        expect(after.files['trajectory.bin']).not.toBe(before.files['trajectory.bin']);
+        expect(after.files['trajectory.xtc']).not.toBe(before.files['trajectory.xtc']);
     });
 });

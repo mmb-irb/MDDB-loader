@@ -560,8 +560,11 @@ class Project {
         // If the new file is not among the current files then there is no problem
         if (!alreadyExistingFile) return true;
         // Check if the load was previously confirmed for the associated data group
+        // Files of no analysis are in no group, so the user is asked about each of them
         const associatedDataLabel = this.findFileAssociatedDataLabel(filename);
-        const previousConfirm = this.getAssociatedDataLoadConfirmation(mdIndex, associatedDataLabel);
+        const previousConfirm = associatedDataLabel === null
+            ? undefined
+            : this.getAssociatedDataLoadConfirmation(mdIndex, associatedDataLabel);
         // In case it exists and the 'conserve' flag has been passed we end here
         if (conserve) {
             console.log(chalk.grey(`There is already a file named "${filename}"${this.mdLabel(mdIndex)} -> Not loaded (conserve)`));
@@ -573,13 +576,14 @@ class Project {
         let confirm = overwrite || previousConfirm === true;
         if (!confirm) {
             let message = `There is already a file named "${filename}"${this.mdLabel(mdIndex)}.`;
-            // The answer is saved for the other files of the same analysis
-            if (associatedDataLabel) message += ` The answer also applies to the other files of the ` +
+            // The answer is saved for the other files of the same analysis, if this load brings any
+            if (associatedDataLabel) message += ` The answer is also used for any other file of the ` +
                 `"${associatedDataLabel}" analysis in this load. The analysis itself is kept.`;
             // Ask the user
             confirm = await userConfirmDataLoad(message);
-            // Save the result for the whole group of associated data
-            this.setAssociatedDataLoadConfirmation(mdIndex, associatedDataLabel, confirm);
+            // Save the result for the whole group of associated data, if any
+            if (associatedDataLabel !== null)
+                this.setAssociatedDataLoadConfirmation(mdIndex, associatedDataLabel, confirm);
         }
         // If the user has asked to conserve current data then abort the process
         if (!confirm) return false;
@@ -966,9 +970,15 @@ class Project {
             // Find if there is data associated to this analysis
             let message = `There is already an analysis named "${name}" in this project.`;
             const associatedData = await this.findAssociatedData(associatedDataLabel, mdIndex);
-            if (!replaceGroup && associatedData.count > 1) {
-                message += ` The answer also applies to the other "${associatedDataLabel}" analyses in this load.` +
-                    ` Files of the "${associatedDataLabel}" analysis are kept, since this load brings none.`;
+            // Only this analysis is replaced: say what is kept and what else the answer applies to
+            // The answer is saved for the other analyses of the group, if this load brings any
+            if (!replaceGroup) {
+                const otherAnalysisCount = associatedData.analyses.filter(analysis => analysis.name !== name).length;
+                const fileCount = associatedData.files.length;
+                if (otherAnalysisCount > 0)
+                    message += ` The answer is also used for any other "${associatedDataLabel}" analysis in this load.`;
+                if (fileCount > 0)
+                    message += ` The ${fileCount} "${associatedDataLabel}" files are kept, since this load brings no new ones.`;
             }
             else if (associatedData.count > 1) {
                 const analysisCount = associatedData.analyses.length;
