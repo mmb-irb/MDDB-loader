@@ -1127,8 +1127,9 @@ class Project {
     findAssociatedData = async (dataLabel, mdIndex) => {
         // Get a list of available analyses
         const availableAnalyses = this.getAvailableAnalyses(mdIndex);
-        // Filter the analysis related to the core name
-        const analysesRegExp = new RegExp(`${dataLabel}(-[0-9]*)?`);
+        // Filter the analysis related to the core name: the analysis itself and its numbered parts (e.g. clusters-01)
+        // Other analyses which only start with the name (e.g. pca-contacts) are not part of the group
+        const analysesRegExp = new RegExp(`^${dataLabel}(-[0-9]*)?$`);
         const associatedAnalyses = availableAnalyses.filter(
             analysis => analysis.name.match(analysesRegExp));
         // Get a list of available files

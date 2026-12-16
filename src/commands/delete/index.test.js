@@ -222,6 +222,41 @@ describe('delete command', () => {
         expect((await database.findProject(projectId)).pending_deletions).toBeUndefined();
     });
 
+    it('deletes the pca analysis with its projections, but not pca-contacts', async () => {
+        const projectId = new Database.ObjectId();
+        const filename = 'pca_trajectory_01.bin';
+        const fileId = await new Promise((resolve, reject) => {
+            const uploadStream = database.bucket.openUploadStream(filename, { metadata: { project: projectId, md: 0 } });
+            uploadStream.on('error', reject);
+            uploadStream.on('finish', () => resolve(uploadStream.id));
+            uploadStream.end(Buffer.from('fake projection'));
+        });
+        const { insertedId: pcaId } = await database.analyses.insertOne({ name: 'pca', project: projectId, md: 0, value: {} });
+        const { insertedId: contactsId } = await database.analyses.insertOne(
+            { name: 'pca-contacts', project: projectId, md: 0, value: {} });
+        await database.projects.insertOne({
+            _id: projectId,
+            accession: 'TESTP',
+            published: false,
+            metadata: {},
+            mds: [{
+                name: 'replica 1',
+                files: [{ name: filename, id: fileId }],
+                analyses: [{ name: 'pca', id: pcaId }, { name: 'pca-contacts', id: contactsId }],
+            }],
+            mdref: 0,
+            files: [],
+            analyses: [],
+        });
+        await deleteFunction({ id: pcaId, confirm: true, skipCounters: true }, database);
+        const updated = await database.findProject(projectId);
+        expect(updated.mds[0].analyses).toEqual([{ name: 'pca-contacts', id: contactsId }]);
+        expect(updated.mds[0].files).toEqual([]);
+        expect(await database.analyses.findOne({ _id: pcaId })).toBeNull();
+        expect(await database.analyses.findOne({ _id: contactsId })).not.toBeNull();
+        expect(await database.files.findOne({ _id: fileId })).toBeNull();
+    });
+
     // This test is destructive: it removes the 'A0001' project, so it runs last
     it('deletes a whole project by its accession', async () => {
         // The fake project stores its file/analysis ids as plain strings instead of

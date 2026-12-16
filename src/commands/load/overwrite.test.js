@@ -286,4 +286,17 @@ describe('load command on an already loaded project', () => {
         expect(after.files['trajectory.bin']).not.toBe(before.files['trajectory.bin']);
         expect(after.files['trajectory.xtc']).not.toBe(before.files['trajectory.xtc']);
     });
+
+    it('replaces the pca group but not other analyses whose name starts with pca', async () => {
+        fs.writeFileSync(path.join(mdDir, 'mda.pca_contacts.json'), JSON.stringify({ contacts: [1] }));
+        await runLoad({});
+        const before = await getMdState();
+        expect(before.analyses).toHaveProperty(['pca-contacts']);
+        // A new PCA, with its projections, and no pca-contacts analysis this time
+        fs.rmSync(path.join(mdDir, 'mda.pca_contacts.json'));
+        await runLoad({ skipTrajectories: true });
+        const after = await getMdState();
+        expect(after.analyses.pca).not.toBe(before.analyses.pca);
+        expect(after.analyses['pca-contacts']).toBe(before.analyses['pca-contacts']);
+    });
 });
