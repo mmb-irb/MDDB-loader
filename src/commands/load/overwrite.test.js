@@ -35,6 +35,9 @@ const { userConfirmDataLoad } = require('../../utils/auxiliar-functions');
 
 // A real trajectory, used as the main trajectory and as every PCA projection
 const XTC_FIXTURE = path.join(__dirname, '../../utils/xtc-decoder/fixtures/atoms-10.xtc');
+// Another one, for the trajectories which change between loads
+// Files identical to the loaded ones are not loaded again, so only changed files are overwritten
+const NEW_XTC_FIXTURE = path.join(__dirname, '../../utils/xtc-decoder/fixtures/atoms-9.xtc');
 
 describe('load command on an already loaded project', () => {
     let database;
@@ -90,6 +93,9 @@ describe('load command on an already loaded project', () => {
     const writeMdMetadata = metadata =>
         fs.writeFileSync(path.join(mdDir, 'metadata.json'), JSON.stringify(metadata));
 
+    // Change an MD trajectory, so it is not identical to the loaded one
+    const changeTrajectory = filename => fs.copyFileSync(NEW_XTC_FIXTURE, path.join(mdDir, filename));
+
     // Run the load command as 'load <dir> -a <accession> -mdirs replica_1 -o -sc' plus the given options
     const runLoad = options => load({
         pdir: projectDir, mdirs: ['replica_1'], accession, overwrite: true, skipCounters: true, ...options,
@@ -140,6 +146,8 @@ describe('load command on an already loaded project', () => {
     it('keeps the pca analysis when only the PCA projections are overwritten', async () => {
         await runLoad({});
         const before = await getMdState();
+        changeTrajectory('mdt.pca_trajectory_01.xtc');
+        changeTrajectory('mdt.pca_trajectory_02.xtc');
         await runLoad({ skipAnalyses: true, skipTrajectories: true });
         const after = await getMdState();
         // The projections are new
@@ -152,6 +160,7 @@ describe('load command on an already loaded project', () => {
     it('keeps the pca analysis when only a PCA projection is included', async () => {
         await runLoad({});
         const before = await getMdState();
+        changeTrajectory('mdt.pca_trajectory_02.xtc');
         await runLoad({ include: ['replica_1/mdt.pca_trajectory_02.xtc'] });
         const after = await getMdState();
         expect(after.files['pca_trajectory_01.bin']).toBe(before.files['pca_trajectory_01.bin']);
@@ -235,6 +244,8 @@ describe('load command on an already loaded project', () => {
     it('asks once before replacing the PCA projections, and keeps the pca analysis', async () => {
         await runLoad({});
         const before = await getMdState();
+        changeTrajectory('mdt.pca_trajectory_01.xtc');
+        changeTrajectory('mdt.pca_trajectory_02.xtc');
         userConfirmDataLoad.mockResolvedValue(true);
         await runLoad({ overwrite: false, skipAnalyses: true, skipTrajectories: true });
         const after = await getMdState();
@@ -278,6 +289,8 @@ describe('load command on an already loaded project', () => {
     it('asks about every file of no analysis on its own', async () => {
         await runLoad({});
         const before = await getMdState();
+        changeTrajectory('trajectory.xtc');
+        fs.writeFileSync(path.join(mdDir, 'structure.pdb'), 'ATOM 2');
         // Conserve the structure only
         userConfirmDataLoad.mockImplementation(async question => !question.includes('"structure.pdb"'));
         await runLoad({ overwrite: false, skipAnalyses: true });
@@ -385,6 +398,7 @@ describe('load command on an already loaded project', () => {
         expect(third.analyses.pockets).not.toBe(second.analyses.pockets);
         expect(third.files).toEqual(second.files);
         // Loading the files alone keeps the analysis
+        fs.writeFileSync(path.join(projectDir, 'mdf.pocket_01.pdb'), 'ATOM 1 changed');
         await runLoad({ skipAnalyses: true, skipTrajectories: true });
         const fourth = await getProjectState();
         expect(fourth.analyses).toEqual(third.analyses);

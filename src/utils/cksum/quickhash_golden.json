@@ -1,0 +1,73 @@
+{
+  "description": "Golden vectors of the xxh64-sample quickhash, version 1. File content: bytes(range(256)) repeated and cut to size. Shared by biobb_common (biobb_common/provenance/quickhash.py) and the MDDB workflow (mddb_workflow/utils/quickhash.py): keep both copies identical, default_sample_size included.",
+  "algo": "xxh64-sample",
+  "version": 1,
+  "default_sample_size": 33554432,
+  "vectors": [
+    {
+      "size": 0,
+      "sample_size": 1048576,
+      "quickhash": "ef46db3751d8e999"
+    },
+    {
+      "size": 100,
+      "sample_size": 1048576,
+      "quickhash": "6ac1e58032166597"
+    },
+    {
+      "size": 3145727,
+      "sample_size": 1048576,
+      "quickhash": "b2a390ca2571f2e3"
+    },
+    {
+      "size": 3145728,
+      "sample_size": 1048576,
+      "quickhash": "bbc2f5e484999fdd"
+    },
+    {
+      "size": 3145729,
+      "sample_size": 1048576,
+      "quickhash": "44f84613e6d6f83e"
+    },
+    {
+      "size": 10485767,
+      "sample_size": 1048576,
+      "quickhash": "c7bc2b0abea3c4ff"
+    },
+    {
+      "size": 2999,
+      "sample_size": 1000,
+      "quickhash": "efcd9216fb4cc448"
+    },
+    {
+      "size": 3000,
+      "sample_size": 1000,
+      "quickhash": "c5aeee0a60fe65ed"
+    },
+    {
+      "size": 3001,
+      "sample_size": 1000,
+      "quickhash": "283c3f7a29eafe26"
+    },
+    {
+      "size": 10007,
+      "sample_size": 1000,
+      "quickhash": "fed18644839eec4b"
+    },
+    {
+      "size": 100663295,
+      "sample_size": 33554432,
+      "quickhash": "3a8303aebacb11b1"
+    },
+    {
+      "size": 100663297,
+      "sample_size": 33554432,
+      "quickhash": "7ce7bef42bd7690d"
+    },
+    {
+      "size": 134217735,
+      "sample_size": 33554432,
+      "quickhash": "6e07c36c5c83260e"
+    }
+  ]
+}

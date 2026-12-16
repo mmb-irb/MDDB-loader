@@ -3,8 +3,12 @@ const fs = require('fs');
 const path = require('path');
 // This utility displays in console a dynamic loading status
 const logger = require('../../utils/logger');
+// Add colors in console
+const chalk = require('chalk');
 // Load auxiliar functions
 const { getBasename } = require('../../utils/auxiliar-functions');
+// Cksum of the files, the same as in the workflow, to know if they are already loaded
+const { getCksum } = require('../../utils/cksum');
 // Import a version handler
 const Version = require('../../utils/version');
 
@@ -58,37 +62,68 @@ class Reference {
         }
     }
 
+    // Get the path of an associated file, which must exist
+    getAssociatedFilePath = (field, relativeFilePath) => {
+        const filePath = path.join(this.directory, relativeFilePath);
+        if (!fs.existsSync(filePath))
+            throw new Error(`The ${this.label} has a missing associated file ` +
+                `(${field}: 'file:${filePath}') but the file in "${filePath}" is missing.`);
+        return filePath;
+    }
+
+    // Get the query to find a file of this reference in the files collection
+    getFileQuery = (filename, field) => ({
+        filename: filename,
+        'metadata.reftype': this.type,
+        'metadata.refid': this.id,
+        'metadata.field': field,
+    });
+
+    // Find the files of this reference which are already loaded with the previous reference from identical files
+    // They must have the same field and filename, and the same .meta.json metadata, if any
+    // Return the fields of these files
+    findIdenticalFiles = async previousReference => {
+        const identicalFields = new Set();
+        const previousFilenames = new Map(previousReference.iterateAssociatedFiles());
+        for (const [field, relativeFilePath] of this.iterateAssociatedFiles()) {
+            const filePath = this.getAssociatedFilePath(field, relativeFilePath);
+            const fileName = getBasename(filePath);
+            if (previousFilenames.get(field) !== fileName) continue;
+            const fileDocument = await this.database.files.findOne(previousReference.getFileQuery(fileName, field));
+            if (!fileDocument) continue;
+            const cksum = await getCksum(filePath);
+            const additionalMetadata = this.database.getAdditionalMetadata(filePath);
+            if (!this.database.isLoadedFromIdenticalFile(fileDocument, cksum, additionalMetadata)) continue;
+            console.log(chalk.grey(`  File "${fileName}" (${field}) of the ${this.label} is already loaded from an identical file (${cksum}) -> Not loaded`));
+            identicalFields.add(field);
+        }
+        return identicalFields;
+    }
+
     // Delete a file and update the remote reference accordingly
     deleteFile = async (filename, field) => {
-        // Set the query object
-        const fileQuery = {
-            filename: filename,
-            'metadata.reftype': this.type,
-            'metadata.refid': this.id,
-            'metadata.field': field,
-        };
         // Delete the file
-        await this.database.deleteFile(fileQuery);
+        await this.database.deleteFile(this.getFileQuery(filename, field));
         // Update the reference metadata accordingly
         this.data[field] = null;
         await this.updateRemote();
     }
 
     // Add a new reference in the references collection in case it does not exist yet
-    loadReference = async () => {
+    // Files in the kept fields are already loaded (from identical files) so they are not loaded again
+    loadReference = async (keptFields = new Set()) => {
         // Check if the reference has any files to be uploaded with it
         // To do so, check its shallowest values and look for the 'file:' header
         for await (const [field, relativeFilePath] of this.iterateAssociatedFiles()) {
-            const filePath = path.join(this.directory, relativeFilePath);
             // Make sure the file exists
-            if (!fs.existsSync(filePath))
-                throw new Error(`The ${this.label} has a missing associated file ` +
-                    `(${field}: 'file:${filePath}') but the file in "${filePath}" is missing.`);
+            const filePath = this.getAssociatedFilePath(field, relativeFilePath);
             // Get the file name
             const fileName = getBasename(filePath);
-            // Now load the file including its metadata
-            const fileMetadata = { reftype: this.type, refid: this.id, field: field };
-            await this.database.loadFile(filePath, fileName, fileMetadata);
+            // Now load the file including its metadata and its cksum, unless it is already loaded
+            if (!keptFields.has(field)) {
+                const fileMetadata = { reftype: this.type, refid: this.id, field: field, qh: await getCksum(filePath) };
+                await this.database.loadFile(filePath, fileName, fileMetadata);
+            }
             // If the load was sucessful then make sure to leave only the filename in the reference data
             if (relativeFilePath !== fileName) this.data[field] = `file:${fileName}`;
         }
@@ -108,9 +143,11 @@ class Reference {
     };
 
     // Delete the reference from the database
-    deleteReference = async () => {
+    // Files in the kept fields are not deleted, since they are kept for the new version of the reference
+    deleteReference = async (keptFields = new Set()) => {
         // Delete all reference files
         for await (const [field, filename] of this.iterateAssociatedFiles()) {
+            if (keptFields.has(field)) continue;
             await this.deleteFile(filename, field);
         }
         // Delete the reference

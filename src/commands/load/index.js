@@ -14,6 +14,8 @@ const {
 } = require('../../utils/auxiliar-functions');
 // Displays data in console inside a big colorful rectangle
 const printHighlight = require('../../utils/print-highlight');
+// Cksum of the files, the same as in the workflow, to know if they are already loaded
+const { getCksum } = require('../../utils/cksum');
 // Local scripts listed in order of execution
 const getAbortingFunction = require('./abort');
 const {
@@ -141,6 +143,15 @@ const load = async (
   // Find all files in the "projectDirectory" argument path and classify them
   // Classification is performed according to file names
   const [categorizedProjectFiles, categorizedMdFiles] = await categorizeFiles(projectFiles, mdFiles);
+
+  // Get the cksum of a file to be loaded, the same as the workflow File.get_cksum(unsafe=True)
+  // If the file is already loaded from an identical file then it is not loaded again
+  // Cksums are kept since the main trajectory is loaded twice: parsed and as it is
+  const cksums = new Map();
+  const getFileCksum = async filepath => {
+    if (!cksums.has(filepath)) cksums.set(filepath, await getCksum(filepath));
+    return cksums.get(filepath);
+  };
 
   // Get the trajectory files to be parse-loaded for every MD directory
   // Parsed trajectories are stored as files (e.g. trajectory.bin), so skipping files skips all of them
@@ -406,12 +417,18 @@ const load = async (
       await checkAbort();
       // Set the name of the file once loaded in the database
       const databaseFilename = getFileDatabaseName(file);
+      // Set the path to the current file
+      const filepath = directory + file;
+      // Skip the file if it is already loaded from an identical file, with the same additional metadata
+      const cksum = await getFileCksum(filepath);
+      const additionalMetadata = database.getAdditionalMetadata(filepath);
+      if (await project.isFileLoaded(databaseFilename, mdIndex, cksum, additionalMetadata)) continue;
       // Handle any conflicts and ask the user if necessary
       // Delete previous files in case we want to overwrite data
       const confirm = await project.forestallFileLoad(databaseFilename, mdIndex, conserve, overwrite);
       if (!confirm) continue;
       // Load the actual file
-      await project.loadFile(databaseFilename, mdIndex, directory + file, checkAbort);
+      await project.loadFile(databaseFilename, mdIndex, filepath, checkAbort, cksum);
     }
   };
 
@@ -537,10 +554,6 @@ const load = async (
       await checkAbort();
       // Set the name of the file once loaded in the database
       const databaseFilename = getTrajectoryDatabaseName(file);
-      // Handle any conflicts and ask the user if necessary
-      // Delete previous files in case we want to overwrite data
-      const confirm = await project.forestallFileLoad(databaseFilename, mdIndex, conserve, overwrite);
-      if (!confirm) continue;
       // Box vectors are loaded only for the main trajectory and only when the box is dynamic
       // Constant boxes are already in the metadata
       // The project metadata has the box of the reference MD and other MDs have their box in their metadata only if it is different
@@ -549,11 +562,21 @@ const load = async (
       const mdMetadata = project.data.mds[mdIndex]?.metadata;
       const mdBox = mdMetadata && 'BOX' in mdMetadata ? mdMetadata.BOX : project.data.metadata?.BOX;
       const boxFilename = isMainTrajectory && mdBox === 'dyn' ? database.STANDARD_BOX_FILENAME : undefined;
+      // Set the path to the current file
+      const trajectoryPath = mdir + '/' + file;
+      // Skip the trajectory if it is already loaded from an identical file
+      // The main trajectory must have the box file only if the box is dynamic, or it is loaded again to fix it
+      const cksum = await getFileCksum(trajectoryPath);
+      const hasBoxFile = Boolean(project.findFile(database.STANDARD_BOX_FILENAME, mdIndex));
+      const isBoxCurrent = !isMainTrajectory || Boolean(boxFilename) === hasBoxFile;
+      if (isBoxCurrent && await project.isFileLoaded(databaseFilename, mdIndex, cksum)) continue;
+      // Handle any conflicts and ask the user if necessary
+      // Delete previous files in case we want to overwrite data
+      const confirm = await project.forestallFileLoad(databaseFilename, mdIndex, conserve, overwrite);
+      if (!confirm) continue;
       // The previous box file belongs to the previous trajectory so it must go away as well
       if (isMainTrajectory && project.findFile(database.STANDARD_BOX_FILENAME, mdIndex))
         await project.deleteFile(database.STANDARD_BOX_FILENAME, mdIndex);
-      // Set the path to the current file
-      const trajectoryPath = mdir + '/' + file;
       // Load the trajectory parsedly
       await project.loadTrajectoryFile(
         databaseFilename,
@@ -561,7 +584,8 @@ const load = async (
         trajectoryPath,
         null, // The gromacs command: trajectories are read with no need of Gromacs now
         checkAbort,
-        boxFilename
+        boxFilename,
+        cksum
       );
     }
 

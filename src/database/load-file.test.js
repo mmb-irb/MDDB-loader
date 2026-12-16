@@ -291,6 +291,73 @@ describe('loading a file', () => {
         expect(await database.files.countDocuments(files)).toBe(0);
     });
 
+    it('saves the source cksum of a file and finds it loaded only from an identical file', async () => {
+        const project = await makeProject();
+        const filepath = makeFile('cksum.txt', 'cksum content');
+        await project.loadFile('cksum.txt', 0, filepath, null, '13-abc');
+        const stored = await database.files.findOne({ filename: 'cksum.txt', 'metadata.project': project.id });
+        expect(stored.metadata).toMatchObject({ md: 0, qh: '13-abc' });
+        const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+        try {
+            expect(await project.isFileLoaded('cksum.txt', 0, '13-abc')).toBe(true);
+            expect(logSpy.mock.calls[0][0]).toMatch(/already loaded from an identical file/);
+            expect(await project.isFileLoaded('cksum.txt', 0, '13-abd')).toBe(false);
+            // Other file names and other MDs are not loaded
+            expect(await project.isFileLoaded('other.txt', 0, '13-abc')).toBe(false);
+            expect(await project.isFileLoaded('cksum.txt', undefined, '13-abc')).toBe(false);
+        } finally {
+            logSpy.mockRestore();
+        }
+    });
+
+    it('finds a file loaded only if its additional metadata is the same as well', async () => {
+        const project = await makeProject();
+        const filepath = makeFile('meta.txt', 'meta content');
+        fs.writeFileSync(filepath + '.meta.json', JSON.stringify({ name: 'Meta', nested: { a: [1, 2] } }));
+        expect(database.getAdditionalMetadata(filepath)).toEqual({ name: 'Meta', nested: { a: [1, 2] } });
+        expect(database.getAdditionalMetadata(makeFile('nometa.txt', ''))).toBeUndefined();
+        await project.loadFile('meta.txt', 0, filepath, null, '12-abc');
+        const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+        try {
+            expect(await project.isFileLoaded('meta.txt', 0, '12-abc', { name: 'Meta', nested: { a: [1, 2] } })).toBe(true);
+            expect(await project.isFileLoaded('meta.txt', 0, '12-abc', { name: 'Meta', nested: { a: [1, 3] } })).toBe(false);
+            expect(await project.isFileLoaded('meta.txt', 0, '12-abc', { extra: true })).toBe(false);
+        } finally {
+            logSpy.mockRestore();
+        }
+    });
+
+    it('never finds loaded a file loaded with no cksum', async () => {
+        const project = await makeProject();
+        await project.loadFile('old.txt', 0, makeFile('old.txt', 'old content'));
+        const stored = await database.files.findOne({ filename: 'old.txt', 'metadata.project': project.id });
+        expect(stored.metadata).not.toHaveProperty('qh');
+        expect(await project.isFileLoaded('old.txt', 0, '11-abc')).toBe(false);
+    });
+
+    it('fails to check a file which is in the project but not in the database', async () => {
+        const project = await makeProject();
+        project.data.mds[0].files.push({ name: 'ghost.txt', id: new Database.ObjectId() });
+        await expect(project.isFileLoaded('ghost.txt', 0, '1-abc')).rejects.toThrow(/not in the database/);
+    });
+
+    it('saves the source cksum of a trajectory', async () => {
+        const project = await makeProject();
+        readAndParseTrajectory.mockImplementationOnce(async function* (filepath, gromacsCommand, addOneFrame) {
+            addOneFrame();
+            yield Buffer.alloc(3 * 3 * 4);
+        });
+        await project.loadTrajectoryFile('trajectory.bin', 0, '/fake/trajectory.xtc', null, null, undefined, '100-(UNSAFE)abc');
+        const stored = await database.files.findOne({ filename: 'trajectory.bin', 'metadata.project': project.id });
+        expect(stored.metadata).toMatchObject({ frames: 1, atoms: 3, qh: '100-(UNSAFE)abc' });
+        const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+        try {
+            expect(await project.isFileLoaded('trajectory.bin', 0, '100-(UNSAFE)abc')).toBe(true);
+        } finally {
+            logSpy.mockRestore();
+        }
+    });
+
     it('loads a trajectory and stores its frames and atoms', async () => {
         const project = await makeProject();
         // Two frames of 3 atoms, of 3 coordinates of 4 bytes each

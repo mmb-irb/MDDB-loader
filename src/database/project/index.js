@@ -596,9 +596,11 @@ class Project {
     };
 
     // Load a file using the mongo gridfs bucket
-    loadFile = async (filename, mdIndex, sourceFilepath, abort) => {
+    // The cksum of the source file, if passed, is saved in the file metadata as 'qh'
+    loadFile = async (filename, mdIndex, sourceFilepath, abort, cksum) => {
         // Set the default metadata
         const metadata = { project: this.id, md: mdIndex };
+        if (cksum) metadata.qh = cksum;
         // Wrap all this function inside a promise which is resolved by the stream
         // It resolves with the file document, once MongoDB has acknowledged it
         const fileDocument = await this.database.loadFile(sourceFilepath, filename, metadata, abort);
@@ -627,7 +629,8 @@ class Project {
 
     // Load a file using the mongo gridfs bucket
     // If a box filename is passed then box vectors are loaded as well in a separated file
-    loadTrajectoryFile = async (filename, mdIndex, sourceFilepath, gromacsCommand, abort, boxFilename) => {
+    // The cksum of the source trajectory, if passed, is saved in the file metadata as 'qh'
+    loadTrajectoryFile = async (filename, mdIndex, sourceFilepath, gromacsCommand, abort, boxFilename, cksum) => {
         // Get the filename alone, without the whole path, for displaying
         const basename = getBasename(sourceFilepath);
         // Display the start of this process in console
@@ -785,6 +788,8 @@ class Project {
                     metadata.frames = frameCount;
                     // Calculate the number of atoms in the loaded trajectory and add it to the metadata object
                     metadata.atoms = uploadStream.length / frameCount / Float32Array.BYTES_PER_ELEMENT / N_COORDINATES;
+                    // Add the cksum of the source trajectory, to know if it is already loaded the next time
+                    if (cksum) metadata.qh = cksum;
                     // Updated the recently created file document with additional metadata
                     const result = await this.database.files.findOneAndUpdate({ _id: uploadStream.id }, { $set: { metadata: metadata } }, { includeResultMetadata: true });
                     // If the operation failed then warn the user
@@ -841,6 +846,19 @@ class Project {
         const availableFiles = this.getAvailableFiles(mdIndex);
         // Find the file summary
         return availableFiles.find(file => file.name === filename);
+    }
+
+    // Check if a file is already loaded from the same source file: its cksum matches the 'qh' in the metadata
+    // Files loaded before cksums were saved have no 'qh' and so they are never already loaded
+    // If expected metadata is passed (e.g. from a .meta.json file) then all its fields must match as well
+    isFileLoaded = async (filename, mdIndex, cksum, expectedMetadata) => {
+        const currentFile = this.findFile(filename, mdIndex);
+        if (!currentFile) return false;
+        const fileDocument = await this.database.files.findOne({ _id: currentFile.id });
+        if (!fileDocument) throw new Error(`File ${filename}${this.mdLabel(mdIndex)} is in the project but not in the database (${currentFile.id})`);
+        if (!this.database.isLoadedFromIdenticalFile(fileDocument, cksum, expectedMetadata)) return false;
+        console.log(chalk.grey(`File "${filename}"${this.mdLabel(mdIndex)} is already loaded from an identical file (${cksum}) -> Not loaded`));
+        return true;
     }
 
     // Delete a file both from fs.files / fs.chunks and from the project data

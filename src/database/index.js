@@ -1,5 +1,7 @@
 // Files system
 const fs = require('fs');
+// Compare the metadata of loaded files
+const { isDeepStrictEqual } = require('util');
 // Import the MDDB database handler
 const { databaseConnection, Database } = require('mddb-database');
 // This utility displays in console a dynamic loading status
@@ -177,18 +179,22 @@ class Database4Loader extends Database {
         const newReference = new Reference(referenceType, referenceData, this, directory);
         // Check if the reference is already in the database
         const previousReference = await this.syncReference(referenceType, newReference.id);
+        // Fields of the files already loaded with the previous reference from identical files
+        // These files are kept instead of being deleted and loaded again
+        let keptFields = new Set();
         // If so we must compare previous and new reference data
         if (previousReference) {
             // If there are no changes or the new reference is older then there is nothing to upload
             // Unless the user has forced the load
             if (!force && newReference.version <= previousReference.version)
                 return console.log(chalk.grey(`  The ${previousReference.label} is already in the database and updated`));
+            keptFields = await newReference.findIdenticalFiles(previousReference);
             // Otherwise we must delete the old refernce, to purge any possible associated files
             // Then update the reference itself
-            await previousReference.deleteReference();
+            await previousReference.deleteReference(keptFields);
         }
         // Load the new reference, including its associated files
-        await newReference.loadReference();
+        await newReference.loadReference(keptFields);
     };
 
     // Check if a reference is still under usage
@@ -207,16 +213,31 @@ class Database4Loader extends Database {
         await reference.deleteReference();
     }
 
+    // Check if a loaded file was loaded from an identical file: the qh in the metadata of its file document (fs.files)
+    // is the cksum of the new file. Files loaded before cksums were saved have no qh, so they never are
+    // If additional metadata is passed (e.g. from a .meta.json file) then all its fields must match as well
+    isLoadedFromIdenticalFile = (fileDocument, cksum, additionalMetadata) => {
+        const metadata = fileDocument.metadata || {};
+        if (metadata.qh !== cksum) return false;
+        if (!additionalMetadata) return true;
+        return Object.entries(additionalMetadata).every(([key, value]) => isDeepStrictEqual(metadata[key], value));
+    }
+
+    // Get the additional metadata of a file to be loaded: the content of its metadata file (<file>.meta.json)
+    // Return undefined if there is no metadata file
+    getAdditionalMetadata = sourceFilepath => {
+        const metadataFilepath = sourceFilepath + '.meta.json';
+        if (!fs.existsSync(metadataFilepath)) return undefined;
+        return loadJSON(metadataFilepath);
+    }
+
     // Load a file with additional custom metadata to the database
     // Resolve with its file document (fs.files) once MongoDB has acknowledged it
     loadFile = async (sourceFilepath, filename, metadata, abort = null) => new Promise((resolve, reject) => {
         // If there is a metadata file associated to this file then load it
-        const metadataFilepath = sourceFilepath + '.meta.json';
-        const metadataExists = fs.existsSync(metadataFilepath);
-        if (metadataExists) {
-            const additionalMetadata = loadJSON(metadataFilepath);
-            Object.assign(metadata, additionalMetadata);
-        }
+        const additionalMetadata = this.getAdditionalMetadata(sourceFilepath);
+        const metadataExists = additionalMetadata !== undefined;
+        if (metadataExists) Object.assign(metadata, additionalMetadata);
         // Start the logs
         const label = `${filename}${metadataExists ? ' (+ meta)' : ''}`; 
         logger.startLog(`💽 Loading new file: ${label}`);

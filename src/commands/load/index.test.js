@@ -171,6 +171,7 @@ describe('load command order in MD directories', () => {
             findMDIndexByName: () => 0,
             checkAnalysisSize: () => undefined,
             findFile: () => undefined,
+            isFileLoaded: async () => false,
         }, {
             get: (target, key) => key in target || key === 'then' ? target[key] : async (...args) => {
                 calls.push([key, args[0]]);
@@ -180,6 +181,7 @@ describe('load command order in MD directories', () => {
         const database = {
             setup: jest.fn().mockResolvedValue(undefined),
             syncProject: jest.fn().mockResolvedValue(project),
+            getAdditionalMetadata: () => undefined,
             REFERENCES: {},
         };
         await load({ pdir: projectDir, mdirs: ['replica_1'], accession: 'TEST', skipTrajectories: true,

@@ -94,6 +94,53 @@ describe('database getDatabase', () => {
             .toEqual([['pdb_1ABC.png', 'pdbs', 'image']]);
     });
 
+    it('keeps the reference files identical to the ones of the previous version', async () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reference-qh-'));
+        const write = (name, content) => fs.writeFileSync(path.join(directory, name), content);
+        const getFiles = async () => (await database.db.collection('fs.files')
+            .find({ 'metadata.refid': '2XYZ' }).sort({ 'metadata.field': 1 }).toArray());
+        // Load a version of the reference with an image and a logo
+        const loadVersion = async (version, force = false) => {
+            const reference = { id: '2XYZ', image: 'file:image.png', logo: 'file:logo.png', version };
+            const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+            try {
+                await database.loadReferenceIfProper('pdbs', reference, false, false, force, directory);
+            } finally {
+                logSpy.mockRestore();
+            }
+        };
+        try {
+            write('image.png', 'image');
+            write('logo.png', 'logo');
+            await loadVersion('0.0.1');
+            const first = await getFiles();
+            // Files save their cksum, the same as the workflow
+            expect(first.map(file => [file.metadata.field, file.metadata.qh])).toEqual([
+                ['image', '5-050d4627045d5f07'], ['logo', '4-24ac2a88650f73f5'],
+            ]);
+            // A new version with a new logo: the image is the same file, the logo is a new one
+            write('logo.png', 'new logo');
+            await loadVersion('0.0.2');
+            const second = await getFiles();
+            expect(second).toHaveLength(2);
+            expect(second[0]._id).toEqual(first[0]._id);
+            expect(second[1]._id).not.toEqual(first[1]._id);
+            expect(second[1].metadata.qh).toMatch(/^8-/);
+            expect((await database.findReference('pdbs', '2XYZ')).version).toBe('0.0.2');
+            // Forcing the same version keeps all the files, while changed metadata loads the file again
+            write('image.png.meta.json', JSON.stringify({ description: 'image' }));
+            await loadVersion('0.0.2', true);
+            const third = await getFiles();
+            expect(third[0]._id).not.toEqual(first[0]._id);
+            expect(third[0].metadata.description).toBe('image');
+            expect(third[1]._id).toEqual(second[1]._id);
+            const loaded = await database.findReference('pdbs', '2XYZ');
+            expect([loaded.image, loaded.logo]).toEqual(['file:image.png', 'file:logo.png']);
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    });
+
     it('returns a project handler when syncing an existing project', async () => {
         const project = await database.syncProject('A0001');
         expect(project).not.toBeNull();
