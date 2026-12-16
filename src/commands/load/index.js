@@ -168,6 +168,15 @@ const load = async (
     ...directoryFiles.uploadableFiles,
   ].filter(file => file && file.length !== 0);
 
+  // Get the groups of associated data (e.g. pca and its projections) this load brings new files for
+  // Overwriting an analysis of these groups replaces the whole group, so no file of the previous analysis is left
+  // Overwriting any other analysis replaces only the analysis itself and keeps its files
+  // Otherwise a load which skips the files (--skip-files) or does not include them would leave the analysis without them
+  const getGroupsWithNewFiles = (loadableFiles, trajectoryFiles) => new Set([
+    ...loadableFiles.map(getFileDatabaseName),
+    ...trajectoryFiles.map(getTrajectoryDatabaseName),
+  ].map(filename => project.findFileAssociatedDataLabel(filename)).filter(label => label !== null));
+
   // Set a function to load references
   // We se it this early because it may be used now or later in the code
   // Set the input files to be read for every different reference type
@@ -361,7 +370,8 @@ const load = async (
 
   // Load analysis files of the project (MD index undefined) or of an MD
   // Analysis paths are relative to the directory, which ends with a slash
-  const loadAnalyses = async (analysisFiles, directory, mdIndex) => {
+  // Groups with new files are the groups of associated data this load brings new files for
+  const loadAnalyses = async (analysisFiles, directory, mdIndex, groupsWithNewFiles) => {
     if (skipAnalyses) return;
     // Iterate over the different analysis files
     for await (const file of analysisFiles) {
@@ -380,7 +390,8 @@ const load = async (
       project.checkAnalysisSize(analysis, mdIndex, filepath);
       // Handle any conflicts and ask the user if necessary
       // Delete previous analyses in case we want to overwrite data
-      const confirm = await project.forestallAnalysisLoad(name, mdIndex, conserve, overwrite);
+      const replaceGroup = groupsWithNewFiles.has(project.findAnalysisAssociatedDataLabel(name));
+      const confirm = await project.forestallAnalysisLoad(name, mdIndex, conserve, overwrite, replaceGroup);
       if (!confirm) continue;
       // Upload new data to the database
       await project.loadAnalysis(analysis, mdIndex);
@@ -447,7 +458,8 @@ const load = async (
 
   // ---- Analyses ----
 
-  await loadAnalyses(categorizedProjectFiles.analysisFiles, projectDirectory, undefined);
+  await loadAnalyses(categorizedProjectFiles.analysisFiles, projectDirectory, undefined,
+    getGroupsWithNewFiles(getLoadableProjectFiles(), []));
 
   // ---- Files ----
 
@@ -508,7 +520,8 @@ const load = async (
     // ---- Analyses ----
 
     // Analyses go before files since overwriting an analysis deletes its files (e.g. cluster screenshots)
-    await loadAnalyses(directoryFiles.analysisFiles, mdir + '/', mdIndex);
+    await loadAnalyses(directoryFiles.analysisFiles, mdir + '/', mdIndex,
+      getGroupsWithNewFiles(getLoadableMdFiles(directoryFiles), getParsedTrajectoryFiles(directoryFiles)));
 
     // Check if the load has been aborted at this point
     await checkAbort();

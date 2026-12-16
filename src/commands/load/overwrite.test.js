@@ -22,6 +22,16 @@ jest.mock('../../utils/logger', () => ({
     isLogRunning: jest.fn(() => false),
 }));
 
+// Questions to the user are answered by the tests, and any other question fails instead of waiting
+jest.mock('../../utils/auxiliar-functions', () => ({
+    ...jest.requireActual('../../utils/auxiliar-functions'),
+    userConfirm: jest.fn(async question => {
+        throw new Error(`Unexpected question: ${question}`);
+    }),
+    userConfirmDataLoad: jest.fn(),
+}));
+const { userConfirmDataLoad } = require('../../utils/auxiliar-functions');
+
 // A real trajectory, used as the main trajectory and as every PCA projection
 const XTC_FIXTURE = path.join(__dirname, '../../utils/xtc-decoder/fixtures/atoms-10.xtc');
 
@@ -68,6 +78,7 @@ describe('load command on an already loaded project', () => {
         fs.writeFileSync(path.join(mdDir, 'mda.rmsd.json'), JSON.stringify({ data: [0, 1] }));
         // The load is chatty
         jest.spyOn(console, 'log').mockImplementation(() => {});
+        userConfirmDataLoad.mockReset();
     });
 
     afterEach(() => {
@@ -168,5 +179,78 @@ describe('load command on an already loaded project', () => {
         expect(after.files).not.toHaveProperty(['pca_trajectory_02.bin']);
         // Trajectories were skipped: the main one is the same
         expect(after.files['trajectory.bin']).toBe(before.files['trajectory.bin']);
+    });
+
+    it('replaces the analyses and keeps every file with --skip-files', async () => {
+        await runLoad({});
+        const before = await getMdState();
+        await runLoad({ skipFiles: true });
+        const after = await getMdState();
+        // Same files with the same ids, the PCA projections included
+        expect(after.files).toEqual(before.files);
+        expect(after.analyses.pca).not.toBe(before.analyses.pca);
+        expect(after.analyses.rmsd).not.toBe(before.analyses.rmsd);
+    });
+
+    it('keeps the PCA projections when only the pca analysis is included', async () => {
+        await runLoad({});
+        const before = await getMdState();
+        await runLoad({ include: ['replica_1/mda.pca.json'] });
+        const after = await getMdState();
+        expect(after.files).toEqual(before.files);
+        expect(after.analyses.pca).not.toBe(before.analyses.pca);
+        expect(after.analyses.rmsd).toBe(before.analyses.rmsd);
+    });
+
+    it('keeps the other clusters analyses and the screenshots when only one clusters analysis is included', async () => {
+        fs.writeFileSync(path.join(mdDir, 'mda.clusters_01.json'), JSON.stringify({ clusters: [1] }));
+        fs.writeFileSync(path.join(mdDir, 'mda.clusters_02.json'), JSON.stringify({ clusters: [2] }));
+        fs.writeFileSync(path.join(mdDir, 'mdf.clusters_01_screenshot_00.webp'), 'image 1');
+        fs.writeFileSync(path.join(mdDir, 'mdf.clusters_02_screenshot_00.webp'), 'image 2');
+        await runLoad({});
+        const before = await getMdState();
+        await runLoad({ include: ['replica_1/mda.clusters_01.json'] });
+        const after = await getMdState();
+        expect(after.files).toEqual(before.files);
+        expect(after.analyses['clusters-01']).not.toBe(before.analyses['clusters-01']);
+        expect(after.analyses['clusters-02']).toBe(before.analyses['clusters-02']);
+    });
+
+    it('changes nothing with --conserve', async () => {
+        await runLoad({});
+        const before = await getMdState();
+        await runLoad({ overwrite: false, conserve: true });
+        const after = await getMdState();
+        expect(after.files).toEqual(before.files);
+        expect(after.analyses).toEqual(before.analyses);
+    });
+
+    it('asks once before replacing the PCA projections, and keeps the pca analysis', async () => {
+        await runLoad({});
+        const before = await getMdState();
+        userConfirmDataLoad.mockResolvedValue(true);
+        await runLoad({ overwrite: false, skipAnalyses: true, skipTrajectories: true });
+        const after = await getMdState();
+        expect(after.files['pca_trajectory_01.bin']).not.toBe(before.files['pca_trajectory_01.bin']);
+        expect(after.files['pca_trajectory_02.bin']).not.toBe(before.files['pca_trajectory_02.bin']);
+        expect(after.analyses).toEqual(before.analyses);
+        // The answer for the first projection applies to the second one
+        const questions = userConfirmDataLoad.mock.calls.map(([question]) => question)
+            .filter(question => question.includes('pca_trajectory'));
+        expect(questions).toHaveLength(1);
+        expect(questions[0]).toContain('The analysis itself is kept');
+    });
+
+    it('asks before replacing the pca analysis, and keeps its projections with --skip-files', async () => {
+        await runLoad({});
+        const before = await getMdState();
+        userConfirmDataLoad.mockResolvedValue(true);
+        await runLoad({ overwrite: false, skipFiles: true });
+        const after = await getMdState();
+        expect(after.files).toEqual(before.files);
+        expect(after.analyses.pca).not.toBe(before.analyses.pca);
+        const question = userConfirmDataLoad.mock.calls.map(([question]) => question)
+            .find(question => question.includes('analysis named "pca"'));
+        expect(question).toContain('Files of the "pca" analysis are kept');
     });
 });

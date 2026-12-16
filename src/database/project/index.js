@@ -943,7 +943,9 @@ class Project {
     // Check if there is a previous analysis with the same name
     // If so, check if we must delete it or conserve it
     // DANI: En teoría no existen los análisis de proyecto, pero le doy soporte porque me los pedirán pronto (imagino)
-    forestallAnalysisLoad = async (name, mdIndex, conserve, overwrite) => {
+    // If 'replaceGroup' is set then the whole group of associated data (e.g. the pca analysis and its projections)
+    // is deleted, so no file of the previous analysis is left. Otherwise only the analysis itself is deleted
+    forestallAnalysisLoad = async (name, mdIndex, conserve, overwrite, replaceGroup = true) => {
         // Find the already existing analysis, if any
         const alreadyExistingAnalysis = this.findAnalysis(name, mdIndex);
         // If the new analysis is not among the current analyses then there is no problem
@@ -964,7 +966,11 @@ class Project {
             // Find if there is data associated to this analysis
             let message = `There is already an analysis named "${name}" in this project.`;
             const associatedData = await this.findAssociatedData(associatedDataLabel, mdIndex);
-            if (associatedData.count > 1) {
+            if (!replaceGroup && associatedData.count > 1) {
+                message += ` The answer also applies to the other "${associatedDataLabel}" analyses in this load.` +
+                    ` Files of the "${associatedDataLabel}" analysis are kept, since this load brings none.`;
+            }
+            else if (associatedData.count > 1) {
                 const analysisCount = associatedData.analyses.length;
                 const fileCount = associatedData.files.length;
                 message += (` This analysis is part of a group of associated data.` +
@@ -978,8 +984,8 @@ class Project {
         }
         // If the user has asked to conserve current data then abort the process
         if (!confirm) return false;
-        // Delete the current analysis from the database
-        await this.deleteAnalysis(name, mdIndex);
+        // Delete the current analysis from the database, along with its group if requested
+        await this.deleteAnalysis(name, mdIndex, replaceGroup);
         return true;
     };
 
