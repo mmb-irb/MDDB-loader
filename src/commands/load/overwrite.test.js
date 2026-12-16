@@ -120,4 +120,53 @@ describe('load command on an already loaded project', () => {
         expect(before.md.TEMP).toBeUndefined();
         expect(after.md.TEMP).toBe(310);
     });
+
+    it('keeps the pca analysis when only the PCA projections are overwritten', async () => {
+        await runLoad({});
+        const before = await getMdState();
+        await runLoad({ skipAnalyses: true, skipTrajectories: true });
+        const after = await getMdState();
+        // The projections are new
+        expect(after.files['pca_trajectory_01.bin']).not.toBe(before.files['pca_trajectory_01.bin']);
+        expect(after.files['pca_trajectory_02.bin']).not.toBe(before.files['pca_trajectory_02.bin']);
+        // The analyses are the same
+        expect(after.analyses).toEqual(before.analyses);
+    });
+
+    it('keeps the pca analysis when only a PCA projection is included', async () => {
+        await runLoad({});
+        const before = await getMdState();
+        await runLoad({ include: ['replica_1/mdt.pca_trajectory_02.xtc'] });
+        const after = await getMdState();
+        expect(after.files['pca_trajectory_01.bin']).toBe(before.files['pca_trajectory_01.bin']);
+        expect(after.files['pca_trajectory_02.bin']).not.toBe(before.files['pca_trajectory_02.bin']);
+        expect(after.analyses).toEqual(before.analyses);
+    });
+
+    it('loads a missing pca analysis with its projections, and keeps it', async () => {
+        await runLoad({});
+        // The MD lost its pca analysis but kept the projections, as A04AK on 2026-12-15
+        const project = await database.syncProject(accession);
+        await project.deleteAnalysis('pca', 0, false);
+        expect(Object.keys((await getMdState()).analyses)).toEqual(['rmsd']);
+        await runLoad({});
+        const after = await getMdState();
+        expect(Object.keys(after.analyses).sort()).toEqual(['pca', 'rmsd']);
+        expect(Object.keys(after.files).sort()).toEqual(
+            [...PARSED_FILES, 'structure.pdb', 'trajectory.xtc'].sort());
+    });
+
+    it('replaces the whole pca group when the pca analysis is overwritten', async () => {
+        await runLoad({});
+        const before = await getMdState();
+        // The new PCA has a single projection: the old second one must go away with the old analysis
+        fs.rmSync(path.join(mdDir, 'mdt.pca_trajectory_02.xtc'));
+        await runLoad({ skipTrajectories: true });
+        const after = await getMdState();
+        expect(after.analyses.pca).not.toBe(before.analyses.pca);
+        expect(after.files['pca_trajectory_01.bin']).not.toBe(before.files['pca_trajectory_01.bin']);
+        expect(after.files).not.toHaveProperty(['pca_trajectory_02.bin']);
+        // Trajectories were skipped: the main one is the same
+        expect(after.files['trajectory.bin']).toBe(before.files['trajectory.bin']);
+    });
 });

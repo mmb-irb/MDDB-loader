@@ -550,6 +550,10 @@ class Project {
 
     // Check if there is a previous file with the same name
     // If so, check if we must delete it or conserve it
+    // Only the file itself is replaced: the analysis it belongs to (e.g. pca for the PCA projections) is kept
+    // Otherwise a load which skips or does not include the analysis would leave the MD without it
+    // When the analysis is overwritten as well, its whole group of files is deleted along with it,
+    // since analyses are loaded before files
     forestallFileLoad = async (filename, mdIndex, conserve, overwrite) => {
         // Find the file summary
         const alreadyExistingFile = this.findFile(filename, mdIndex);
@@ -568,26 +572,19 @@ class Project {
         // Ask the user in case the 'overwrite' flag has not been passed
         let confirm = overwrite || previousConfirm === true;
         if (!confirm) {
-            // Find if there is data associated to this file
-            let message = `There is already a file named "${filename}" in this project.`;
-            const associatedData = associatedDataLabel &&
-                await this.findAssociatedData(associatedDataLabel, mdIndex);
-            if (associatedData && associatedData.count > 1) {
-                const analysisCount = associatedData.analyses.length;
-                const fileCount = associatedData.files.length;
-                message += (` This file is part of a group of associated data. ` +
-                    `The group includes ${analysisCount} analyses and ${fileCount} files. ` +
-                    `These analyses and files will be overwritten or conserved together.`);
-            }
+            let message = `There is already a file named "${filename}"${this.mdLabel(mdIndex)}.`;
+            // The answer is saved for the other files of the same analysis
+            if (associatedDataLabel) message += ` The answer also applies to the other files of the ` +
+                `"${associatedDataLabel}" analysis in this load. The analysis itself is kept.`;
             // Ask the user
             confirm = await userConfirmDataLoad(message);
             // Save the result for the whole group of associated data
             this.setAssociatedDataLoadConfirmation(mdIndex, associatedDataLabel, confirm);
-        } 
+        }
         // If the user has asked to conserve current data then abort the process
         if (!confirm) return false;
-        // Delete the current file from the database
-        await this.deleteFile(filename, mdIndex);
+        // Delete the current file from the database, but not the analysis it belongs to
+        await this.deleteFile(filename, mdIndex, false);
         return true;
     };
 
