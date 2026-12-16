@@ -64,6 +64,20 @@ const nameAnalysis = filepath => {
   return name;
 };
 
+// Given a file to be uploaded as it is, get its name once loaded in the database
+// In case the filename starts with 'mdf.' the database filename has no prefix
+const getFileDatabaseName = file => {
+  const filename = getBasename(file);
+  return filename.slice(0, 4) === 'mdf.' ? filename.slice(4) : filename;
+};
+
+// Given a trajectory to be parse-loaded, get its name once loaded in the database
+// In case the filename starts with 'mdt.' the database filename has no prefix
+const getTrajectoryDatabaseName = file => {
+  const filename = getBasename(file).replace('.xtc', '.bin');
+  return filename.slice(0, 4) === 'mdt.' ? filename.slice(4) : filename;
+};
+
 // Load data from the specified folder into mongo
 const load = async (
   // Command additional arguments
@@ -135,6 +149,23 @@ const load = async (
   const getParsedTrajectoryFiles = directoryFiles => skipFiles ? [] : [
     skipTrajectories ? undefined : directoryFiles.mainTrajectory,
     ...directoryFiles.uploadableTrajectories
+  ].filter(file => file && file.length !== 0);
+
+  // Get the project files to be uploaded as they are
+  const getLoadableProjectFiles = () => skipFiles ? [] : [
+    categorizedProjectFiles.topologyFile,
+    ...categorizedProjectFiles.itpFiles,
+    categorizedProjectFiles.populationsDataFile,
+    ...categorizedProjectFiles.uploadableFiles
+  ].filter(file => file && file.length !== 0);
+
+  // Get the files to be uploaded as they are for every MD directory
+  // If trajectories are to be skipped then the main trajectory (trajectory.xtc) is not uploaded either
+  const getLoadableMdFiles = directoryFiles => skipFiles ? [] : [
+    directoryFiles.topologyFile,
+    directoryFiles.structureFile,
+    skipTrajectories ? undefined : directoryFiles.mainTrajectory,
+    ...directoryFiles.uploadableFiles,
   ].filter(file => file && file.length !== 0);
 
   // Set a function to load references
@@ -328,6 +359,51 @@ const load = async (
   // Check if the load has been aborted at this point
   await checkAbort();
 
+  // Load analysis files of the project (MD index undefined) or of an MD
+  // Analysis paths are relative to the directory, which ends with a slash
+  const loadAnalyses = async (analysisFiles, directory, mdIndex) => {
+    if (skipAnalyses) return;
+    // Iterate over the different analysis files
+    for await (const file of analysisFiles) {
+      // Check if the load has been aborted before each analysis load
+      await checkAbort();
+      // Get the standard name of the analysis
+      const name = nameAnalysis(file);
+      if (!name) continue;
+      // Read the analysis data
+      const filepath = directory + file;
+      const content = await loadJSON(filepath);
+      // If mining was unsuccessful return undefined value
+      if (!content) throw new Error(`There is something wrong with the ${name} analysis file`);
+      const analysis = { name: name, value: content };
+      // Make sure the analysis fits in the database before deleting any previous analysis
+      project.checkAnalysisSize(analysis, mdIndex, filepath);
+      // Handle any conflicts and ask the user if necessary
+      // Delete previous analyses in case we want to overwrite data
+      const confirm = await project.forestallAnalysisLoad(name, mdIndex, conserve, overwrite);
+      if (!confirm) continue;
+      // Upload new data to the database
+      await project.loadAnalysis(analysis, mdIndex);
+    }
+  };
+
+  // Load files of the project (MD index undefined) or of an MD as they are
+  // File paths are relative to the directory, which ends with a slash
+  const loadFiles = async (files, directory, mdIndex) => {
+    for await (const file of files) {
+      // Check if the load has been aborted at this point
+      await checkAbort();
+      // Set the name of the file once loaded in the database
+      const databaseFilename = getFileDatabaseName(file);
+      // Handle any conflicts and ask the user if necessary
+      // Delete previous files in case we want to overwrite data
+      const confirm = await project.forestallFileLoad(databaseFilename, mdIndex, conserve, overwrite);
+      if (!confirm) continue;
+      // Load the actual file
+      await project.loadFile(databaseFilename, mdIndex, directory + file, checkAbort);
+    }
+  };
+
   // ---- Metadata ----
 
   // Load project metadata, which is expected to have most of the metadata
@@ -371,61 +447,11 @@ const load = async (
 
   // ---- Analyses ----
 
-  if (!skipAnalyses) {
-    // Iterate over the different analysis files
-    for await (const file of categorizedProjectFiles.analysisFiles) {
-      // Check if the load has been aborted before each analysis load
-      await checkAbort();
-      // Get the standard name of the analysis
-      const name = nameAnalysis(file);
-      if (!name) continue;
-      // Read the analysis data
-      const filepath = projectDirectory + file;
-      const content = await loadJSON(filepath);
-      // If mining was unsuccessful return undefined value
-      if (!content) throw new Error(`There is something wrong with the ${name} analysis file`);
-      const analysis = { name: name, value: content };
-      // Make sure the analysis fits in the database before deleting any previous analysis
-      project.checkAnalysisSize(analysis, undefined, filepath);
-      // Handle any conflicts and ask the user if necessary
-      // Delete previous analyses in case we want to overwrite data
-      const confirm = await project.forestallAnalysisLoad(name, undefined, conserve, overwrite);
-      if (!confirm) continue;
-      // Upload new data to the database
-      await project.loadAnalysis(analysis, undefined);
-    }
-  }
+  await loadAnalyses(categorizedProjectFiles.analysisFiles, projectDirectory, undefined);
 
   // ---- Files ----
 
-  if (!skipFiles) {
-    // Set which files are to be uploaded to the database
-    // Discard undefined values from missing files
-    const loadableFiles = [
-      categorizedProjectFiles.topologyFile,
-      ...categorizedProjectFiles.itpFiles,
-      categorizedProjectFiles.populationsDataFile,
-      ...categorizedProjectFiles.uploadableFiles
-    ].filter(file => file && file.length !== 0);
-    // Iterate over loadable files
-    for await (const file of loadableFiles) {
-      // Check if the load has been aborted at this point
-      await checkAbort();
-      // Set the name of the file once loaded in the database
-      // In case the filename starts with 'mdf.' set the database filename without the prefix
-      let databaseFilename = getBasename(file);
-      if (databaseFilename.slice(0, 4) === 'mdf.')
-        databaseFilename = databaseFilename.slice(4);
-      // Handle any conflicts and ask the user if necessary
-      // Delete previous files in case we want to overwrite data
-      const confirm = await project.forestallFileLoad(databaseFilename, undefined, conserve, overwrite);
-      if (!confirm) continue;
-      // Set the path to the current file
-      const filepath = projectDirectory + file;
-      // Load the actual file
-      await project.loadFile(databaseFilename, undefined, filepath, checkAbort);
-    }
-  }
+  await loadFiles(getLoadableProjectFiles(), projectDirectory, undefined);
 
   // Check if the load has been aborted at this point
   await checkAbort();
@@ -482,32 +508,7 @@ const load = async (
     // ---- Analyses ----
 
     // Analyses go before files since overwriting an analysis deletes its files (e.g. cluster screenshots)
-    if (!skipAnalyses) {
-      // Iterate over the different analysis files
-      let nanalysis = 0;
-      for await (const file of directoryFiles.analysisFiles) {
-        nanalysis += 1;
-        // Check if the load has been aborted before each analysis load
-        await checkAbort();
-        // Get the standard name of the analysis
-        const name = nameAnalysis(file);
-        if (!name) continue;
-        // Read the analysis data
-        const filepath = mdir + '/' + file;
-        const content = await loadJSON(filepath);
-        // If mining was unsuccessful return undefined value
-        if (!content) throw new Error(`There is something wrong with the ${name} analysis file`);
-        const analysis = { name: name, value: content };
-        // Make sure the analysis fits in the database before deleting any previous analysis
-        project.checkAnalysisSize(analysis, mdIndex, filepath);
-        // Handle any conflicts and ask the user if necessary
-        // Delete previous analyses in case we want to overwrite data
-        const confirm = await project.forestallAnalysisLoad(name, mdIndex, conserve, overwrite);
-        if (!confirm) continue;
-        // Upload new data to the database
-        await project.loadAnalysis(analysis, mdIndex);
-      }
-    }
+    await loadAnalyses(directoryFiles.analysisFiles, mdir + '/', mdIndex);
 
     // Check if the load has been aborted at this point
     await checkAbort();
@@ -522,10 +523,7 @@ const load = async (
       // Check if the load has been aborted at this point
       await checkAbort();
       // Set the name of the file once loaded in the database
-      let databaseFilename = getBasename(file).replace('.xtc', '.bin');
-      // In case the filename starts with 'mdt.' set the database filename without the prefix
-      if (databaseFilename.slice(0, 4) === 'mdt.')
-        databaseFilename = databaseFilename.slice(4);
+      const databaseFilename = getTrajectoryDatabaseName(file);
       // Handle any conflicts and ask the user if necessary
       // Delete previous files in case we want to overwrite data
       const confirm = await project.forestallFileLoad(databaseFilename, mdIndex, conserve, overwrite);
@@ -556,34 +554,7 @@ const load = async (
 
     // ---- Files ----
 
-    if (!skipFiles) {
-      // Set which files are to be uploaded to the database
-      // If trajectories are to be skipped then the main trajectory (trajectory.xtc) is not uploaded either
-      const loadableFiles = [
-        directoryFiles.topologyFile,
-        directoryFiles.structureFile,
-        skipTrajectories ? undefined : directoryFiles.mainTrajectory,
-        ...directoryFiles.uploadableFiles,
-      ].filter(file => file && file.length !== 0);
-      // Iterate over loadable files
-      for await (const file of loadableFiles) {
-        // Check if the load has been aborted at this point
-        await checkAbort();
-        // Set the name of the file once loaded in the database
-        // In case the filename starts with 'mdf.' set the database filename without the prefix
-        let databaseFilename = getBasename(file);
-        if (databaseFilename.slice(0, 4) === 'mdf.')
-          databaseFilename = databaseFilename.slice(4);
-        // Handle any conflicts and ask the user if necessary
-        // Delete previous files in case we want to overwrite data
-        const confirm = await project.forestallFileLoad(databaseFilename, mdIndex, conserve, overwrite);
-        if (!confirm) continue;
-        // Set the path to the current file
-        const filepath = mdir + '/' + file;
-        // Load the actual file
-        await project.loadFile(databaseFilename, mdIndex, filepath, checkAbort);
-      }
-    }
+    await loadFiles(getLoadableMdFiles(directoryFiles), mdir + '/', mdIndex);
 
   }
   // Update total size, time and frames
