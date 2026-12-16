@@ -390,4 +390,20 @@ describe('load command on an already loaded project', () => {
         expect(fourth.analyses).toEqual(third.analyses);
         expect(fourth.files['pocket_01.pdb']).not.toBe(third.files['pocket_01.pdb']);
     });
+
+    it('never deletes an analysis loaded by the same load when it replaces a group', async () => {
+        fs.writeFileSync(path.join(mdDir, 'mda.clusters_02.json'), JSON.stringify({ clusters: [2] }));
+        fs.writeFileSync(path.join(mdDir, 'mdf.clusters_02_screenshot_00.webp'), 'image 2');
+        await runLoad({});
+        const before = await getMdState();
+        // A new clusters-01, which is loaded before the clusters-02 in the database is replaced with its group
+        fs.writeFileSync(path.join(mdDir, 'mda.clusters_01.json'), JSON.stringify({ clusters: [1] }));
+        fs.writeFileSync(path.join(mdDir, 'mdf.clusters_01_screenshot_00.webp'), 'image 1');
+        await runLoad({ skipTrajectories: true });
+        const after = await getMdState();
+        expect(after.analyses).toHaveProperty(['clusters-01']);
+        expect(after.analyses['clusters-02']).not.toBe(before.analyses['clusters-02']);
+        expect(after.files).toHaveProperty(['clusters_01_screenshot_00.webp']);
+        expect(after.files['clusters_02_screenshot_00.webp']).not.toBe(before.files['clusters_02_screenshot_00.webp']);
+    });
 });

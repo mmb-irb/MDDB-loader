@@ -54,6 +54,9 @@ class Project {
         // Set an internal variable to store when the user confirms the load of a group of associated data
         // Thus there is no need to ask the user again for every file/analysis in the group
         this._confirmedAssociatedDataLoad = {};
+        // Keep the ids of the analyses and files loaded through this handler, which lasts for one load
+        // A group of associated data is replaced by the new data, so the new data is never part of the group
+        this._loadedIds = new Set();
         // Allow command-line overrides for timeout behavior
         this.fileDocumentTimeoutMs = FILE_DOCUMENT_TIMEOUT;
     };
@@ -822,6 +825,7 @@ class Project {
         const availableFiles = this.getAvailableFiles(mdIndex);
         // Add the new file to the list and update the remote project
         availableFiles.push({ name: filename, id: id });
+        this._loadedIds.add(String(id));
         await this.updateRemote();
         // Update the inserted data in case we need to revert the change
         this.database.inserted_data.push({
@@ -1031,6 +1035,7 @@ class Project {
         const availableAnalyses = this.getAvailableAnalyses(mdIndex);
         // Update the project to register that an analysis has been loaded
         availableAnalyses.push({ name: analysis.name, id: result.insertedId });
+        this._loadedIds.add(String(result.insertedId));
         await this.updateRemote();
         // Update the inserted data in case we need to revert the change
         this.database.inserted_data.push({
@@ -1124,16 +1129,20 @@ class Project {
     // Delete a group of related analyses and files
     // The data label is the name of the index analysis
     // e.g. 'pca', 'clusters', etc.
+    // Analyses and files loaded by the current load are left out: they replace the group, they are not part of it
+    // e.g. a load bringing clusters-01 (new) and clusters-02 (already in the database) loads clusters-01 first,
+    // and replacing the group of the previous clusters-02 must not delete it
     findAssociatedData = async (dataLabel, mdIndex) => {
+        const isPreviousData = data => !this._loadedIds.has(String(data.id));
         // Get a list of available analyses
-        const availableAnalyses = this.getAvailableAnalyses(mdIndex);
+        const availableAnalyses = this.getAvailableAnalyses(mdIndex).filter(isPreviousData);
         // Filter the analysis related to the core name: the analysis itself and its numbered parts (e.g. clusters-01)
         // Other analyses which only start with the name (e.g. pca-contacts) are not part of the group
         const analysesRegExp = new RegExp(`^${dataLabel}(-[0-9]*)?$`);
         const associatedAnalyses = availableAnalyses.filter(
             analysis => analysis.name.match(analysesRegExp));
         // Get a list of available files
-        const availableFiles = this.getAvailableFiles(mdIndex);
+        const availableFiles = this.getAvailableFiles(mdIndex).filter(isPreviousData);
         // Find out which files are related to the analysis
         const associtedFiles = [];
         const associatedFileRegExps = ANALYSIS_ASSOCIATED_FILES[dataLabel] || [];
