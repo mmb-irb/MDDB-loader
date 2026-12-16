@@ -3,6 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { Database } = require('mddb-database');
 const getDatabase = require('../../database');
 const load = require('./index');
 
@@ -213,6 +214,8 @@ describe('load command on an already loaded project', () => {
         fs.writeFileSync(path.join(mdDir, 'mdf.clusters_02_screenshot_00.webp'), 'image 2');
         await runLoad({});
         const before = await getMdState();
+        expect(before.files).toHaveProperty(['clusters_01_screenshot_00.webp']);
+        expect(before.files).toHaveProperty(['clusters_02_screenshot_00.webp']);
         await runLoad({ include: ['replica_1/mda.clusters_01.json'] });
         const after = await getMdState();
         expect(after.files).toEqual(before.files);
@@ -298,5 +301,93 @@ describe('load command on an already loaded project', () => {
         const after = await getMdState();
         expect(after.analyses.pca).not.toBe(before.analyses.pca);
         expect(after.analyses['pca-contacts']).toBe(before.analyses['pca-contacts']);
+    });
+
+    it('replaces the whole clusters group in a full load, stale analyses and screenshots included', async () => {
+        fs.writeFileSync(path.join(mdDir, 'mda.clusters_01.json'), JSON.stringify({ clusters: [1] }));
+        fs.writeFileSync(path.join(mdDir, 'mda.clusters_02.json'), JSON.stringify({ clusters: [2] }));
+        fs.writeFileSync(path.join(mdDir, 'mdf.clusters_01_screenshot_00.webp'), 'image 1');
+        fs.writeFileSync(path.join(mdDir, 'mdf.clusters_02_screenshot_00.webp'), 'image 2');
+        await runLoad({});
+        const before = await getMdState();
+        // The new clustering has a single cluster
+        fs.rmSync(path.join(mdDir, 'mda.clusters_02.json'));
+        fs.rmSync(path.join(mdDir, 'mdf.clusters_02_screenshot_00.webp'));
+        await runLoad({ skipTrajectories: true });
+        const after = await getMdState();
+        expect(after.analyses['clusters-01']).not.toBe(before.analyses['clusters-01']);
+        expect(after.files['clusters_01_screenshot_00.webp']).not.toBe(before.files['clusters_01_screenshot_00.webp']);
+        expect(after.analyses).not.toHaveProperty(['clusters-02']);
+        expect(after.files).not.toHaveProperty(['clusters_02_screenshot_00.webp']);
+    });
+
+    it('replaces stale pocket files in a full load and keeps them with --skip-files', async () => {
+        fs.writeFileSync(path.join(mdDir, 'mda.pockets.json'), JSON.stringify({ pockets: [1, 2] }));
+        fs.writeFileSync(path.join(mdDir, 'mdf.pocket_01.pdb'), 'ATOM 1');
+        fs.writeFileSync(path.join(mdDir, 'mdf.pocket_02.pdb'), 'ATOM 2');
+        await runLoad({});
+        const first = await getMdState();
+        expect(first.files).toHaveProperty(['pocket_02.pdb']);
+        // The new pockets analysis finds a single pocket
+        fs.rmSync(path.join(mdDir, 'mdf.pocket_02.pdb'));
+        await runLoad({ skipTrajectories: true });
+        const second = await getMdState();
+        expect(second.analyses.pockets).not.toBe(first.analyses.pockets);
+        expect(second.files['pocket_01.pdb']).not.toBe(first.files['pocket_01.pdb']);
+        expect(second.files).not.toHaveProperty(['pocket_02.pdb']);
+        // Loading the analysis alone keeps the pocket files
+        await runLoad({ skipFiles: true });
+        const third = await getMdState();
+        expect(third.analyses.pockets).not.toBe(second.analyses.pockets);
+        expect(third.files).toEqual(second.files);
+    });
+
+    it('conserves an analysis and its new files together when the user says no', async () => {
+        await runLoad({});
+        const before = await getMdState();
+        userConfirmDataLoad.mockResolvedValue(false);
+        await runLoad({ overwrite: false });
+        const after = await getMdState();
+        expect(after.files).toEqual(before.files);
+        expect(after.analyses).toEqual(before.analyses);
+        // The answer for the pca analysis is used for its projections
+        expect(getQuestions('analysis named "pca"')).toHaveLength(1);
+        expect(getQuestions('pca_trajectory')).toHaveLength(0);
+    });
+
+    it('loads project analyses and files with the same rules as the MD ones', async () => {
+        fs.writeFileSync(path.join(projectDir, 'mda.pockets.json'), JSON.stringify({ pockets: [1, 2] }));
+        fs.writeFileSync(path.join(projectDir, 'mdf.pocket_01.pdb'), 'ATOM 1');
+        fs.writeFileSync(path.join(projectDir, 'mdf.pocket_02.pdb'), 'ATOM 2');
+        // Get the project files and analyses, as name -> id
+        const getProjectState = async () => {
+            const project = await database.findProject(accession);
+            const files = Object.fromEntries(project.files.map(file => [file.name, String(file.id)]));
+            const analyses = Object.fromEntries(project.analyses.map(analysis => [analysis.name, String(analysis.id)]));
+            for (const id of Object.values(analyses))
+                expect(await database.analyses.findOne({ _id: new Database.ObjectId(id) })).not.toBeNull();
+            return { files, analyses };
+        };
+        await runLoad({});
+        const first = await getProjectState();
+        expect(Object.keys(first.analyses)).toEqual(['pockets']);
+        expect(Object.keys(first.files).sort()).toEqual(['pocket_01.pdb', 'pocket_02.pdb']);
+        // A full load replaces the whole group
+        fs.rmSync(path.join(projectDir, 'mdf.pocket_02.pdb'));
+        await runLoad({ skipTrajectories: true });
+        const second = await getProjectState();
+        expect(second.analyses.pockets).not.toBe(first.analyses.pockets);
+        expect(second.files['pocket_01.pdb']).not.toBe(first.files['pocket_01.pdb']);
+        expect(second.files).not.toHaveProperty(['pocket_02.pdb']);
+        // Loading the analysis alone keeps the files
+        await runLoad({ skipFiles: true });
+        const third = await getProjectState();
+        expect(third.analyses.pockets).not.toBe(second.analyses.pockets);
+        expect(third.files).toEqual(second.files);
+        // Loading the files alone keeps the analysis
+        await runLoad({ skipAnalyses: true, skipTrajectories: true });
+        const fourth = await getProjectState();
+        expect(fourth.analyses).toEqual(third.analyses);
+        expect(fourth.files['pocket_01.pdb']).not.toBe(third.files['pocket_01.pdb']);
     });
 });
