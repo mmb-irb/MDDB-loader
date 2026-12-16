@@ -129,9 +129,10 @@ const load = async (
   const [categorizedProjectFiles, categorizedMdFiles] = await categorizeFiles(projectFiles, mdFiles);
 
   // Get the trajectory files to be parse-loaded for every MD directory
-  // If trajectories are to be skipped then the main trajectory (trajectory.xtc) is ignored
-  // Note that additional trajectories (e.g. PCA projections) are still loaded
-  const getParsedTrajectoryFiles = directoryFiles => [
+  // Parsed trajectories are stored as files (e.g. trajectory.bin), so skipping files skips all of them
+  // If only trajectories are to be skipped then the main trajectory (trajectory.xtc) is ignored
+  // Note that additional trajectories (e.g. PCA projections) are still loaded in this case
+  const getParsedTrajectoryFiles = directoryFiles => skipFiles ? [] : [
     skipTrajectories ? undefined : directoryFiles.mainTrajectory,
     ...directoryFiles.uploadableTrajectories
   ].filter(file => file && file.length !== 0);

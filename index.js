@@ -98,7 +98,8 @@ yargs
             // --skip-files
             .option('sf', {
                 alias: 'skip-files',
-                description: 'Skip the load of any file (pdb, xtc, ...)',
+                description: 'Skip the load of any file (pdb, xtc, ...), ' +
+                    'including the parsed trajectories (trajectory.bin and PCA projections)',
                 type: 'boolean',
                 default: false,
             })
