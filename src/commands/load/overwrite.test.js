@@ -420,4 +420,18 @@ describe('load command on an already loaded project', () => {
         expect(after.files).toHaveProperty(['clusters_01_screenshot_00.webp']);
         expect(after.files['clusters_02_screenshot_00.webp']).not.toBe(before.files['clusters_02_screenshot_00.webp']);
     });
+
+    it('refuses collections with the format of a collection accession before loading anything', async () => {
+        const writeCollections = id => fs.writeFileSync(path.join(projectDir, 'collections.json'),
+            JSON.stringify([{ id, name: 'test', type: 'dataset' }]));
+        for (const id of ['MDC-A000O', 'mdc-a000o']) {
+            writeCollections(id);
+            await expect(runLoad({})).rejects.toThrow('has the format of a collection accession');
+            expect(await database.projects.findOne({ accession })).toBeNull();
+            expect(await database.collection_refs.findOne({ id })).toBeNull();
+        }
+        writeCollections('mdc-1');
+        await runLoad({});
+        expect(await database.collection_refs.findOne({ id: 'mdc-1' })).not.toBeNull();
+    });
 });

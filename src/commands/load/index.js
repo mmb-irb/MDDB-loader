@@ -14,6 +14,8 @@ const {
 } = require('../../utils/auxiliar-functions');
 // Displays data in console inside a big colorful rectangle
 const printHighlight = require('../../utils/print-highlight');
+// Import the format of collection accessions
+const { COLLECTION_ACCESSION_PATTERN } = require('mddb-database/utils/constants');
 // Cksum of the files, the same as in the workflow, to know if they are already loaded
 const { getCksum } = require('../../utils/cksum');
 // Local scripts listed in order of execution
@@ -187,6 +189,19 @@ const load = async (
     ...loadableFiles.map(getFileDatabaseName),
     ...trajectoryFiles.map(getTrajectoryDatabaseName),
   ].map(filename => project.findFileAssociatedDataLabel(filename)).filter(label => label !== null));
+
+  // Make sure no collection has an id with the format of a collection accession (e.g. 'MDC-A0001')
+  // Accessions are issued by the global database only and the API would search these ids as accessions
+  // This is checked before writing anything in the database so the load does not stop halfway
+  const collectionsFile = categorizedProjectFiles.collectionReferencesDataFile;
+  if (collectionsFile) {
+    const collections = await loadJSON(projectDirectory + collectionsFile);
+    if (!collections) throw new Error(`There is something wrong with the references file ${projectDirectory + collectionsFile}`);
+    for (const { id } of collections) {
+      if (COLLECTION_ACCESSION_PATTERN.test(id)) throw new Error(
+        `Collection id "${id}" has the format of a collection accession, which is reserved. Please use another id. Nothing has been loaded.`);
+    }
+  }
 
   // Set a function to load references
   // We se it this early because it may be used now or later in the code
